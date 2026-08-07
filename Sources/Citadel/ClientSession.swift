@@ -66,6 +66,10 @@ final class ClientHandshakeHandler: ChannelInboundHandler, Sendable {
     typealias InboundIn = Any
 
     private let promise: EventLoopPromise<Void>
+    /// 登录闸机定时器（可选）：nil 表示不安排超时——调用方（如应用层自己的
+    /// 建连竞速）已覆盖整体预算时，库层不再额外设限。定时器在裁决落定后取消，
+    /// 不让 promise 被定时器闭包多持有到超时点。
+    private let timeoutTask: NIOLockedValueBox<Scheduled<Void>?>
     let logger = Logger(label: "nl.orlandos.citadel.handshake")
 
     /// A future that will be fulfilled when the handshake is complete.
@@ -73,27 +77,41 @@ final class ClientHandshakeHandler: ChannelInboundHandler, Sendable {
         promise.futureResult
     }
 
-    init(eventLoop: EventLoop, loginTimeout: TimeAmount) {
+    init(eventLoop: EventLoop, loginTimeout: TimeAmount?) {
         let promise = eventLoop.makePromise(of: Void.self)
         self.promise = promise
+        self.timeoutTask = NIOLockedValueBox(nil)
 
-        eventLoop.scheduleTask(deadline: .now() + loginTimeout) {
-            promise.fail(ChannelError.connectTimeout(loginTimeout))
+        if let loginTimeout {
+            let task = eventLoop.scheduleTask(deadline: .now() + loginTimeout) {
+                promise.fail(ChannelError.connectTimeout(loginTimeout))
+            }
+            timeoutTask.withLockedValue { $0 = task }
+        }
+    }
+
+    private func cancelTimeout() {
+        timeoutTask.withLockedValue { task in
+            task?.cancel()
+            task = nil
         }
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         if event is UserAuthSuccessEvent {
+            cancelTimeout()
             self.promise.succeed(())
         }
     }
 
     func errorCaught(context: ChannelHandlerContext, error: any Error) {
+        cancelTimeout()
         self.promise.fail(error)
     }
-    
+
     deinit {
         struct Disconnected: Error {}
+        cancelTimeout()
         self.promise.fail(Disconnected())
     }
 }
@@ -108,6 +126,11 @@ public struct SSHClientSettings: Sendable {
     public var group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton
     internal var channelHandlers: [ChannelHandler & Sendable] = []
     public var connectTimeout: TimeAmount = .seconds(30)
+    /// 登录（TCP+KEX+主机密钥裁决+认证）总时限。默认 10 秒保持上游历史行为；
+    /// 传 nil 则不安排库层闸机——适用于调用方已有自己的建连超时竞速
+    ///（尤其主机密钥裁决需要等待用户交互确认的场景，10 秒硬上限会提前
+    /// 宣判失败并在裁决迟到时产生无主的已认证连接）。
+    public var loginTimeout: TimeAmount? = .seconds(10)
 
     public init(
         host: String,
@@ -169,7 +192,7 @@ final class SSHClientSession: Sendable {
     ) -> EventLoopFuture<Void> {
         let handshakeHandler = ClientHandshakeHandler(
             eventLoop: channel.eventLoop,
-            loginTimeout: .seconds(10)
+            loginTimeout: settings.loginTimeout
         )
         var clientConfiguration = SSHClientConfiguration(
             userAuthDelegate: settings.authenticationMethod(),
@@ -232,6 +255,13 @@ final class SSHClientSession: Sendable {
                 channel.pipeline.handler(type: NIOSSHHandler.self)
             }.map { sshHandler in
                 SSHClientSession(channel: channel, inboundChannelHandler: inboundChannelHandler, sshHandler: sshHandler)
+            }.flatMapError { error in
+                // 握手/认证失败（loginTimeout 闸机、主机密钥被拒、认证失败等）时
+                // 关闭通道：此前失败路径不关闭 channel，TCP 连接与管道残留直至
+                // 对端回收；若主机密钥裁决迟到使握手在后台完成认证，更会泄漏
+                // 一条无主的已认证连接
+                channel.close(promise: nil)
+                return channel.eventLoop.makeFailedFuture(error)
             }
         }.get()
     }
@@ -247,6 +277,7 @@ final class SSHClientSession: Sendable {
     /// - group: The event loop group to use, will use a new group with one thread if not specified.
     /// - channelHandlers: Pass in an array of channel prehandlers that execute first. Default empty array
     /// - connectTimeout: Pass in the time before the connection times out. Default 30 seconds.
+    /// - loginTimeout: Pass in the time before the login (handshake + authentication) times out. Default 10 seconds. Pass nil to disable the login timeout entirely.
     static func connect(
         host: String,
         port: Int = 22,
@@ -256,7 +287,8 @@ final class SSHClientSession: Sendable {
         protocolOptions: Set<SSHProtocolOption> = [],
         group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
         channelHandlers: [ChannelHandler] = [],
-        connectTimeout: TimeAmount = .seconds(30)
+        connectTimeout: TimeAmount = .seconds(30),
+        loginTimeout: TimeAmount? = .seconds(10)
     ) async throws -> SSHClientSession {
         var settings = SSHClientSettings(
             host: host,
@@ -270,7 +302,8 @@ final class SSHClientSession: Sendable {
         settings.group = group
         settings.channelHandlers = channelHandlers
         settings.connectTimeout = connectTimeout
-        
+        settings.loginTimeout = loginTimeout
+
         return try await connect(
             settings: settings
         )

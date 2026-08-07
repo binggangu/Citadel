@@ -206,6 +206,13 @@ final class SSHClientSession: Sendable {
         }
         
         do {
+            // Honor the documented `channelHandlers` "prehandlers that execute first":
+            // they were stored on settings but never added to the pipeline, so callers
+            // could not observe the channel during the handshake (e.g. wire closeFuture
+            // to abort a pending interactive host key validation on connection drop).
+            if !settings.channelHandlers.isEmpty {
+                try channel.pipeline.syncOperations.addHandlers(settings.channelHandlers)
+            }
             try channel.pipeline.syncOperations.addHandlers(
                 NIOSSHHandler(
                     role: .client(clientConfiguration),

@@ -148,6 +148,19 @@ public final class SSHClient {
         self.onDisconnect = onDisconnect
     }
 
+    /// Sends an OpenSSH protocol-level keepalive request and waits for the peer to respond.
+    ///
+    /// A server may accept or reject `keepalive@openssh.com`; either reply proves that the
+    /// connection is alive. This method only throws when the request cannot be sent or the
+    /// underlying SSH channel closes before a response arrives.
+    public func sendKeepalive() async throws {
+        try await eventLoop.flatSubmit { [eventLoop, sshHandler = session.sshHandler] in
+            let responsePromise = eventLoop.makePromise(of: Void.self)
+            sshHandler.value.sendKeepaliveRequest(promise: responsePromise)
+            return responsePromise.futureResult
+        }.get()
+    }
+
     /// Connects to an SSH server.
     /// - settings: The settings to use for the connection.
     /// - Returns: An SSH client.

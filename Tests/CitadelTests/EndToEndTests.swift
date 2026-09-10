@@ -22,6 +22,19 @@ final class AuthDelegate: NIOSSHServerUserAuthenticationDelegate {
 }
 
 final class EndToEndTests: XCTestCase {
+    func testKeepaliveTreatsServerRejectionAsAlive() async throws {
+        try await runTest(
+            perform: { _, client in
+                // Citadel's in-process server rejects unknown global requests. The explicit
+                // failure response must still count as proof that the SSH connection is alive.
+                try await client.sendKeepalive()
+                XCTAssertTrue(client.isConnected)
+            },
+            matchingError: { _ in false },
+            expectsFailure: false
+        )
+    }
+
     func runTest<ExpectedError: Error & Equatable>(
         credentials: SSHAuthenticationMethod,
         hostKeyValidator: SSHHostKeyValidator,

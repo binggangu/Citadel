@@ -17,6 +17,10 @@ let package = Package(
     ],
     dependencies: [
         // .package(path: "/Users/joannisorlandos/git/joannis/swift-nio-ssh"),
+        // NIOSSH keepalive 补丁发布在 binggangu/nebula-ssh 仓库的
+        // deps/swift-nio-ssh-keepalive 独立依赖分支（无 Wellz26 fork 推送权限的
+        // 既定绕行方案）。SwiftPM 以 URL 末段推导包标识，下方 package: 引用
+        // 因此必须使用 "nebula-ssh" 而非清单名 "swift-nio-ssh"。
         .package(
             url: "https://github.com/binggangu/nebula-ssh.git",
             revision: "39a9a821c011b2c55ecbee1691384dba72932140"
@@ -33,7 +37,7 @@ let package = Package(
             name: "Citadel",
             dependencies: [
                 .target(name: "CCitadelBcrypt"),
-                .product(name: "NIOSSH", package: "swift-nio-ssh"),
+                .product(name: "NIOSSH", package: "nebula-ssh"),
                 .product(name: "NIO", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "_CryptoExtras", package: "swift-crypto"),
@@ -51,7 +55,7 @@ let package = Package(
             name: "CitadelTests",
             dependencies: [
                 "Citadel",
-                .product(name: "NIOSSH", package: "swift-nio-ssh"),
+                .product(name: "NIOSSH", package: "nebula-ssh"),
                 .product(name: "BigInt", package: "BigInt"),
                 .product(name: "Logging", package: "swift-log"),
             ]

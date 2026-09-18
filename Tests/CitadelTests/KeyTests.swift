@@ -329,4 +329,65 @@ final class KeyTests: XCTestCase {
         let ecdsa521KeyType = try SSHKeyDetection.detectPrivateKeyType(from: ecdsa521PrivateKey)
         XCTAssertEqual(ecdsa521KeyType, .ecdsaP521)
     }
+    
+    // MARK: - P1-02（2026-09-18，SSH_REVIEW-20260918）完整块 padding 回归
+    
+    /// 从 PEM 文本中提取 base64 载荷并解码（折行宽度不参与解析，直接拼接即可）。
+    private func decodeOpenSSHKeyPayload(_ pem: String) -> Data? {
+        let base64 = pem.split(separator: "\n")
+            .filter { !$0.hasPrefix("-----") }
+            .joined()
+        return Data(base64Encoded: base64)
+    }
+    
+    /// P1-02 回归（正例）：注释 UTF-8 字节数 ≡ 5 mod 8 时（如凭据表单注释留空回退
+    /// 显示名后的 "admin"），makeSSHRepresentation 的 neededBytes 计算会在私有段末尾
+    /// 追加完整一个块（8 字节）的 padding。解析器曾要求 padding 长度严格小于块大小，
+    /// 等于拒绝自己生成的密钥——保存成功的凭据永远无法登录。本测试在修复前必然以
+    /// invalidPadding 失败。
+    func testED25519PrivateKeyFullBlockPaddingRoundtrip() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let serialized = key.makeSSHRepresentation(comment: "admin")
+        
+        // 前提校验：该序列化结果确实携带完整块 padding（末字节值为 8），
+        // 否则本测试没有覆盖到目标路径。
+        let decoded = try XCTUnwrap(decodeOpenSSHKeyPayload(serialized))
+        XCTAssertEqual(decoded.last, 8)
+        
+        let parsed = try Curve25519.Signing.PrivateKey(sshEd25519: serialized)
+        XCTAssertEqual(key.rawRepresentation, parsed.rawRepresentation)
+        XCTAssertEqual(key.publicKey.rawRepresentation, parsed.publicKey.rawRepresentation)
+    }
+    
+    /// P1-02 回归（反例）：padding 逐字节校验此前的循环上界为 1..<paddingLength，
+    /// 漏检末字节。将完整块 padding 的末字节改错后，解析必须抛 invalidPadding
+    /// 而非静默接受损坏数据。
+    func testED25519PrivateKeyRejectsCorruptedLastPaddingByte() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let serialized = key.makeSSHRepresentation(comment: "admin")
+        
+        var decoded = try XCTUnwrap(decodeOpenSSHKeyPayload(serialized))
+        XCTAssertEqual(decoded.last, 8) // 完整块 padding 的末字节，正确值为 8
+        decoded[decoded.count - 1] = 7
+        
+        // 重新组装 PEM（按 70 列折行，与 makeSSHRepresentation 输出形态一致）。
+        let corruptedBase64 = decoded.base64EncodedString()
+        var corrupted = "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+        var index = corruptedBase64.startIndex
+        while index < corruptedBase64.endIndex {
+            let next = corruptedBase64.index(index, offsetBy: 70, limitedBy: corruptedBase64.endIndex) ?? corruptedBase64.endIndex
+            corrupted += corruptedBase64[index..<next] + "\n"
+            index = next
+        }
+        corrupted += "-----END OPENSSH PRIVATE KEY-----\n"
+        
+        XCTAssertThrowsError(try Curve25519.Signing.PrivateKey(sshEd25519: corrupted)) { error in
+            guard error is InvalidOpenSSHKey else {
+                return XCTFail("期望 InvalidOpenSSHKey，实际为 \(error)")
+            }
+            // reason 为 internal 无法直接比较，借默认描述确认确为 padding 校验拒绝。
+            XCTAssertTrue(String(describing: error).contains("invalidPadding"),
+                          "期望 invalidPadding，实际为 \(error)")
+        }
+    }
 }

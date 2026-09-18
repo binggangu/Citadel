@@ -391,8 +391,12 @@ extension OpenSSH.PrivateKey {
         
         let paddingLength = privateKeyBuffer.readableBytes
         
+        // P1-02（2026-09-18，SSH_REVIEW-20260918）：padding 判据由「严格小于块大小」放宽为
+        // 「不超过块大小」。openssh-key-v1 生成器在私有段恰好块对齐时（如 Ed25519 注释
+        // UTF-8 字节数 ≡ 5 mod 8，见 makeSSHRepresentation 的 neededBytes 计算）会追加
+        // 完整一个块的 padding（1...blockSize），原判据等于拒绝自己生成的密钥。
         guard
-            paddingLength < cipher.blockSize,
+            paddingLength <= cipher.blockSize,
             let padding = privateKeyBuffer.readBytes(length: paddingLength)
         else {
             throw InvalidOpenSSHKey.invalidPadding
@@ -402,7 +406,8 @@ extension OpenSSH.PrivateKey {
             return
         }
         
-        for i in 1..<paddingLength {
+        // P1-02：逐字节校验改为闭区间，补上此前漏检的末字节（值应为 paddingLength）。
+        for i in 1...paddingLength {
             guard padding[i - 1] == UInt8(i) else {
                 throw InvalidOpenSSHKey.invalidPadding
             }

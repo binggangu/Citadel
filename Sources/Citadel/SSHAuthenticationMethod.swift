@@ -87,6 +87,15 @@ public final class SSHAuthenticationMethod: NIOSSHClientUserAuthenticationDelega
             nextChallengePromise.fail(SSHClientError.allAuthenticationOptionsFailed)
             return
         }
+
+        // Nebula 补丁⑥（2026-12-04）：.custom 委托常驻，后续每一轮（服务器回 USERAUTH_FAILURE
+        // 后的再次询问）都交给它，由委托自己决定继续提交、返回 nil 还是 fail。上游在第一轮
+        // 就把它移出列表，第二轮直接抛 allAuthenticationOptionsFailed——服务器随失败带回的
+        // 允许方式列表永远到不了委托，调用方无法区分「服务器未开放该认证方式」与「凭据被拒」
+        if case .custom(let implementation)? = implementations.first {
+            implementation.nextAuthenticationType(availableMethods: availableMethods, nextChallengePromise: nextChallengePromise)
+            return
+        }
         
         let implementation = implementations.removeFirst()
 

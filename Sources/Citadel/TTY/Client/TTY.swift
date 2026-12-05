@@ -55,19 +55,106 @@ public enum ExecCommandOutput {
 @available(macOS 15.0, *)
 public struct TTYOutput: AsyncSequence {
     internal let sequence: AsyncThrowingStream<ExecCommandOutput, Error>
+    internal var flowControl: TTYInboundFlowControl? = nil
     public typealias Element = ExecCommandOutput
 
     public struct AsyncIterator: AsyncIteratorProtocol {
         public typealias Element = ExecCommandOutput
         var iterator: AsyncThrowingStream<ExecCommandOutput, Error>.AsyncIterator
+        let flowControl: TTYInboundFlowControl?
 
         public mutating func next() async throws -> ExecCommandOutput? {
-            try await iterator.next()
+            let output = try await iterator.next()
+            switch output {
+            case .stdout(let buffer), .stderr(let buffer):
+                flowControl?.consumed(buffer.readableBytes)
+            case nil:
+                ()
+            }
+            return output
         }
     }
 
     public func makeAsyncIterator() -> AsyncIterator {
-        AsyncIterator(iterator: sequence.makeAsyncIterator())
+        AsyncIterator(iterator: sequence.makeAsyncIterator(), flowControl: flowControl)
+    }
+}
+
+/// PTY 输出读取背压（Rabbit Shell 补丁⑩，2026-12-05，REMOTE_TEST_ISSUES-20261205 P1-01）。
+///
+/// 上游把 PTY 输出 yield 进无上限的 AsyncThrowingStream，而 NIOSSH 在数据交给通道 pipeline 后
+/// 立即补发 WINDOW_ADJUST——消费方读不过来时通道窗口永不耗尽，服务器一直发，数据全部堆在内存里；
+/// 8 MiB 默认窗口下 Ctrl+C 之后还要排空数秒的在途数据。这里做两件事：
+/// 1. PTY 通道通告较小的接收窗口 `windowSize`（NIOSSH 补丁 `SSHChildChannelOptions.targetWindowSize`），
+///    限制 Ctrl+C 时已在路上的数据量；exec / SFTP 等其他通道仍用默认大窗口；
+/// 2. 已交给流但消费方尚未取走的字节超过 `highWatermark` 时关闭子通道 autoRead，NIOSSH 不读即不释放
+///    窗口、服务器随之停发；消费方取到 `lowWatermark` 以下再恢复 autoRead 并显式 read()。
+/// 计数只在通道 EventLoop 上读写；消费方经 `eventLoop.execute` 回报取走的字节。
+final class TTYInboundFlowControl: @unchecked Sendable {
+    let windowSize: UInt32
+
+    private var channel: Channel?
+    private var watermarks: TTYInboundWatermarks
+
+    init(windowSize: UInt32 = 512 * 1024, highWatermark: Int = 1024 * 1024, lowWatermark: Int = 256 * 1024) {
+        self.windowSize = windowSize
+        self.watermarks = TTYInboundWatermarks(highWatermark: highWatermark, lowWatermark: lowWatermark)
+    }
+
+    /// 通道 EventLoop 上调用：绑定通道
+    func attach(_ channel: Channel) {
+        channel.eventLoop.preconditionInEventLoop()
+        self.channel = channel
+    }
+
+    /// 通道 EventLoop 上调用：数据已 yield 给消费方
+    func received(_ bytes: Int) {
+        guard let channel else { return }
+        channel.eventLoop.preconditionInEventLoop()
+        if watermarks.received(bytes) {
+            channel.setOption(ChannelOptions.autoRead, value: false).whenFailure { _ in }
+        }
+    }
+
+    /// 任意线程调用：消费方已取走数据
+    func consumed(_ bytes: Int) {
+        guard bytes > 0, let channel else { return }
+        channel.eventLoop.execute {
+            guard self.watermarks.consumed(bytes) else { return }
+            channel.setOption(ChannelOptions.autoRead, value: true).whenFailure { _ in }
+            // autoRead 只在下一次读取完成后才自动续读，暂停期间没有在途读取，必须显式发起
+            channel.read()
+        }
+    }
+}
+
+/// `TTYInboundFlowControl` 的水位判定（纯逻辑）
+struct TTYInboundWatermarks {
+    let highWatermark: Int
+    let lowWatermark: Int
+    private(set) var bufferedBytes = 0
+    private(set) var paused = false
+
+    init(highWatermark: Int, lowWatermark: Int) {
+        precondition(0 <= lowWatermark && lowWatermark < highWatermark)
+        self.highWatermark = highWatermark
+        self.lowWatermark = lowWatermark
+    }
+
+    /// 返回 true 表示须暂停读取
+    mutating func received(_ bytes: Int) -> Bool {
+        bufferedBytes += bytes
+        guard !paused, bufferedBytes >= highWatermark else { return false }
+        paused = true
+        return true
+    }
+
+    /// 返回 true 表示须恢复读取
+    mutating func consumed(_ bytes: Int) -> Bool {
+        bufferedBytes = max(0, bufferedBytes - bytes)
+        guard paused, bufferedBytes <= lowWatermark else { return false }
+        paused = false
+        return true
     }
 }
 
@@ -268,7 +355,8 @@ extension SSHClient {
 
     internal func _executeCommandStream(
         environment: [SSHChannelRequestEvent.EnvironmentRequest] = [],
-        mode: CommandMode
+        mode: CommandMode,
+        flowControl: TTYInboundFlowControl? = nil
     ) async throws -> (channel: Channel, output: AsyncThrowingStream<ExecCommandOutput, Error>) {
         let (stream, streamContinuation) = AsyncThrowingStream<ExecCommandOutput, Error>.makeStream()
 
@@ -279,8 +367,10 @@ extension SSHClient {
             switch output {
             case .stdout(let stdout):
                 streamContinuation.yield(.stdout(stdout))
+                flowControl?.received(stdout.readableBytes)
             case .stderr(let stderr):
                 streamContinuation.yield(.stderr(stderr))
+                flowControl?.received(stderr.readableBytes)
             case .eof(let error):
                 self.logger.debug("EOF triggered, ending the command stream.")
                 if let error {
@@ -308,7 +398,14 @@ extension SSHClient {
         let channel = try await eventLoop.flatSubmit { [eventLoop, sshHandler = session.sshHandler] in
             let createChannel = eventLoop.makePromise(of: Channel.self)
             sshHandler.value.createChannel(createChannel) { channel, _ in
-                channel.pipeline.addHandlers(handler)
+                guard let flowControl else {
+                    return channel.pipeline.addHandlers(handler)
+                }
+                // 窗口只能在通道打开消息发出前（initializer 内）设置
+                flowControl.attach(channel)
+                return channel.setOption(SSHChildChannelOptions.targetWindowSize, value: flowControl.windowSize).flatMap {
+                    channel.pipeline.addHandlers(handler)
+                }
             }
 
             eventLoop.scheduleTask(in: .seconds(15)) {
@@ -352,9 +449,11 @@ extension SSHClient {
         environment: [SSHChannelRequestEvent.EnvironmentRequest] = [],
         perform: (_ inbound: TTYOutput, _ outbound: TTYStdinWriter) async throws -> Void
     ) async throws {
+        let flowControl = TTYInboundFlowControl()
         let (channel, output) = try await _executeCommandStream(
             environment: environment,
-            mode: .pty(request)
+            mode: .pty(request),
+            flowControl: flowControl
         )
 
         func close() async throws {
@@ -362,7 +461,7 @@ extension SSHClient {
         }
 
         do {
-            let inbound = TTYOutput(sequence: output)
+            let inbound = TTYOutput(sequence: output, flowControl: flowControl)
             try await perform(inbound, TTYStdinWriter(channel: channel))
             try await close()
         } catch {

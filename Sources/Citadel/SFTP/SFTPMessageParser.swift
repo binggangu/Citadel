@@ -55,7 +55,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .openFile:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let filePath = payload.readSSHString(),
+                let filePath = payload.readSFTPPathString(),
                 let pFlags = payload.readInteger(as: UInt32.self),
                 let attributes = payload.readSFTPFileAttributes()
             else {
@@ -169,7 +169,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .stat:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString()
+                let path = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -183,7 +183,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .mkdir:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString(),
+                let path = payload.readSFTPPathString(),
                 let attributes = payload.readSFTPFileAttributes()
             else {
                 throw SFTPError.invalidPayload(type: type)
@@ -199,7 +199,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .rmdir:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString()
+                let path = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -213,7 +213,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .lstat:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString()
+                let path = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -227,7 +227,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .realpath:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString()
+                let path = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -241,7 +241,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .opendir:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let handle = payload.readSSHString()
+                let handle = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -292,8 +292,8 @@ struct SFTPMessageParser: ByteToMessageDecoder {
             
             for _ in 0..<componentCount {
                 guard
-                    let filename = payload.readSSHString(),
-                    let longname = payload.readSSHString(),
+                    let filename = payload.readSFTPPathString(),
+                    let longname = payload.readSFTPPathString(),
                     let attributes = payload.readSFTPFileAttributes()
                 else {
                     throw SFTPError.invalidPayload(type: type)
@@ -331,7 +331,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .remove:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let filename = payload.readSSHString()
+                let filename = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -345,7 +345,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .setstat:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString(),
+                let path = payload.readSFTPPathString(),
                 let attributes = payload.readSFTPFileAttributes()
             else {
                 throw SFTPError.invalidPayload(type: type)
@@ -377,8 +377,8 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .rename:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let oldPath = payload.readSSHString(),
-                let newPath = payload.readSSHString(),
+                let oldPath = payload.readSFTPPathString(),
+                let newPath = payload.readSFTPPathString(),
                 let flags = payload.readInteger(as: UInt32.self)
             else {
                 throw SFTPError.invalidPayload(type: type)
@@ -396,7 +396,7 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .readlink:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let path = payload.readSSHString()
+                let path = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }
@@ -410,8 +410,8 @@ struct SFTPMessageParser: ByteToMessageDecoder {
         case .symlink:
             guard
                 let requestId = payload.readInteger(as: UInt32.self),
-                let linkPath = payload.readSSHString(),
-                let targetPath = payload.readSSHString()
+                let linkPath = payload.readSFTPPathString(),
+                let targetPath = payload.readSFTPPathString()
             else {
                 throw SFTPError.invalidPayload(type: type)
             }

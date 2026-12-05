@@ -22,7 +22,7 @@ final class SFTPMessageSerializer: MessageToByteEncoder {
         case .openFile(let openFile):
             out.writeInteger(SFTPMessage.OpenFile.id.rawValue)
             out.writeInteger(openFile.requestId)
-            out.writeSSHString(openFile.filePath)
+            out.writeSFTPPathString(openFile.filePath)
             out.writeInteger(openFile.pFlags.rawValue)
             out.writeSFTPFileAttributes(openFile.attributes)
         case .closeFile(var closeFile):
@@ -58,20 +58,20 @@ final class SFTPMessageSerializer: MessageToByteEncoder {
         case .mkdir(let mkdir):
             out.writeInteger(SFTPMessage.MkDir.id.rawValue)
             out.writeInteger(mkdir.requestId)
-            out.writeSSHString(mkdir.filePath)
+            out.writeSFTPPathString(mkdir.filePath)
             out.writeSFTPFileAttributes(mkdir.attributes)
         case .rmdir(let rmdir):
             out.writeInteger(SFTPMessage.RmDir.id.rawValue)
             out.writeInteger(rmdir.requestId)
-            out.writeSSHString(rmdir.filePath)
+            out.writeSFTPPathString(rmdir.filePath)
         case .stat(let stat):
             out.writeInteger(SFTPMessage.Stat.id.rawValue)
             out.writeInteger(stat.requestId)
-            out.writeSSHString(stat.path)
+            out.writeSFTPPathString(stat.path)
         case .lstat(let lstat):
             out.writeInteger(SFTPMessage.LStat.id.rawValue)
             out.writeInteger(lstat.requestId)
-            out.writeSSHString(lstat.path)
+            out.writeSFTPPathString(lstat.path)
         case .attributes(let fstat):
             out.writeInteger(SFTPMessage.Attributes.id.rawValue)
             out.writeInteger(fstat.requestId)
@@ -79,21 +79,21 @@ final class SFTPMessageSerializer: MessageToByteEncoder {
         case .realpath(let realPath):
             out.writeInteger(SFTPMessage.RealPath.id.rawValue)
             out.writeInteger(realPath.requestId)
-            out.writeSSHString(realPath.path)
+            out.writeSFTPPathString(realPath.path)
         case .name(let name):
             out.writeInteger(SFTPMessage.Name.id.rawValue)
             out.writeInteger(name.requestId)
             out.writeInteger(name.count)
             
             for component in name.components {
-                out.writeSSHString(component.filename)
-                out.writeSSHString(component.longname)
+                out.writeSFTPPathString(component.filename)
+                out.writeSFTPPathString(component.longname)
                 out.writeSFTPFileAttributes(component.attributes)
             }
         case .opendir(let opendir):
             out.writeInteger(SFTPMessage.OpenDir.id.rawValue)
             out.writeInteger(opendir.requestId)
-            out.writeSSHString(opendir.handle)
+            out.writeSFTPPathString(opendir.handle)
         case .readdir(var readdir):
             out.writeInteger(SFTPMessage.ReadDir.id.rawValue)
             out.writeInteger(readdir.requestId)
@@ -105,7 +105,7 @@ final class SFTPMessageSerializer: MessageToByteEncoder {
         case .remove(let remove):
             out.writeInteger(SFTPMessage.Remove.id.rawValue)
             out.writeInteger(remove.requestId)
-            out.writeSSHString(remove.filename)
+            out.writeSFTPPathString(remove.filename)
         case .fsetstat(var fsetstat):
             out.writeInteger(SFTPMessage.FileSetStat.id.rawValue)
             out.writeInteger(fsetstat.requestId)
@@ -114,22 +114,22 @@ final class SFTPMessageSerializer: MessageToByteEncoder {
         case .setstat(let setstat):
             out.writeInteger(SFTPMessage.SetStat.id.rawValue)
             out.writeInteger(setstat.requestId)
-            out.writeSSHString(setstat.path)
+            out.writeSFTPPathString(setstat.path)
             out.writeSFTPFileAttributes(setstat.attributes)
         case .symlink(let symlink):
             out.writeInteger(SFTPMessage.Symlink.id.rawValue)
             out.writeInteger(symlink.requestId)
-            out.writeSSHString(symlink.linkPath)
-            out.writeSSHString(symlink.targetPath)
+            out.writeSFTPPathString(symlink.linkPath)
+            out.writeSFTPPathString(symlink.targetPath)
         case .readlink(let readlink):
             out.writeInteger(SFTPMessage.Symlink.id.rawValue)
             out.writeInteger(readlink.requestId)
-            out.writeSSHString(readlink.path)
+            out.writeSFTPPathString(readlink.path)
         case .rename(let rename):
             out.writeInteger(SFTPMessage.Rename.id.rawValue)
             out.writeInteger(rename.requestId)
-            out.writeSSHString(rename.oldPath)
-            out.writeSSHString(rename.newPath)
+            out.writeSFTPPathString(rename.oldPath)
+            out.writeSFTPPathString(rename.newPath)
             out.writeInteger(rename.flags)
         }
         

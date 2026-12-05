@@ -85,7 +85,7 @@ public struct TTYOutput: AsyncSequence {
 /// 上游把 PTY 输出 yield 进无上限的 AsyncThrowingStream，而 NIOSSH 在数据交给通道 pipeline 后
 /// 立即补发 WINDOW_ADJUST——消费方读不过来时通道窗口永不耗尽，服务器一直发，数据全部堆在内存里；
 /// 8 MiB 默认窗口下 Ctrl+C 之后还要排空数秒的在途数据。这里做两件事：
-/// 1. PTY 通道通告较小的接收窗口 `windowSize`（NIOSSH 补丁 `SSHChildChannelOptions.targetWindowSize`），
+/// 1. PTY 通道通告较小的接收窗口 `windowSize`（默认 1 MiB，NIOSSH 补丁 `SSHChildChannelOptions.targetWindowSize`），
 ///    限制 Ctrl+C 时已在路上的数据量；exec / SFTP 等其他通道仍用默认大窗口；
 /// 2. 已交给流但消费方尚未取走的字节超过 `highWatermark` 时关闭子通道 autoRead，NIOSSH 不读即不释放
 ///    窗口、服务器随之停发；消费方取到 `lowWatermark` 以下再恢复 autoRead 并显式 read()。
@@ -96,7 +96,10 @@ final class TTYInboundFlowControl: @unchecked Sendable {
     private var channel: Channel?
     private var watermarks: TTYInboundWatermarks
 
-    init(windowSize: UInt32 = 512 * 1024, highWatermark: Int = 1024 * 1024, lowWatermark: Int = 256 * 1024) {
+    /// 窗口 1 MiB 取自 RTT 约 320ms 链路的远程对照（seq 洪泛吞吐 / Ctrl+C 到输出停止）：
+    /// 512 KiB 583～649 KiB/s / 0.39～0.76 秒，1 MiB 812 KiB/s / 0.65 秒，2 MiB 828～1037 KiB/s / 0.76～1.75 秒，
+    /// 4～8 MiB 1.4～2.0 MB/s / 2.3 秒以上
+    init(windowSize: UInt32 = 1024 * 1024, highWatermark: Int = 1024 * 1024, lowWatermark: Int = 256 * 1024) {
         self.windowSize = windowSize
         self.watermarks = TTYInboundWatermarks(highWatermark: highWatermark, lowWatermark: lowWatermark)
     }

@@ -32,6 +32,6 @@ final class TTYInboundFlowControlTests: XCTestCase {
         let flow = TTYInboundFlowControl()
         flow.received(10)
         flow.consumed(10)
-        XCTAssertEqual(flow.windowSize, 512 * 1024)
+        XCTAssertEqual(flow.windowSize, 1024 * 1024)
     }
 }
